@@ -53,6 +53,13 @@ WORKDIR="${EVENER_SCHED_WORKDIR:-${WORKDIR:-$HOME}}"
 NICE="${EVENER_SCHED_NICE:-${NICE:-10}}"
 MODE="${1:-}"
 
+# Standing failed-session monitor (retired the hourly-check sched chain
+# 2026-11-30: resume-with forked a throwaway sweep session per link and those
+# forks only checked turn outcomes, missing hub Failed badges). Set the sid in
+# the sprite config (EVENER_SCHED_MONITOR_SID) to enable the revive hook.
+MONITOR_SID="${EVENER_SCHED_MONITOR_SID:-${MONITOR_SID:-}}"
+MONITOR_COOLDOWN="${EVENER_SCHED_MONITOR_COOLDOWN:-120}"
+
 mkdir -p "$QUEUE" "$RUNDATA" "$LOGS"
 touch "$LOG"
 
@@ -84,6 +91,30 @@ daemon_live() {
     fi
   done
   return 1
+}
+
+# Revive the standing failed-session monitor daemon. Machine sleep kills
+# every daemon; the gate is a boot-started service, so this check on every
+# tick revives the monitor on every wake. The monitor sweeps on its own
+# durable self timer while its daemon lives, so it never needs a sched job
+# and never wakes a sleeping sprite. Guard against a slow-starting daemon
+# with a cooldown between launch attempts, and wait for the hub socket so a
+# boot-time start does not race the hub.
+ensure_monitor() {
+  local marker="$RUNDATA/monitor.start" now last
+  [ -n "$MONITOR_SID" ] || return 0
+  daemon_live "$MONITOR_SID" && return 0
+  [ -S "$SOCKET" ] || return 0
+  now=$(date +%s)
+  if [ -f "$marker" ]; then
+    last=$(cat "$marker" 2>/dev/null)
+    [ "$(( now - last ))" -lt "$MONITOR_COOLDOWN" ] && return 0
+  fi
+  echo "$now" >"$marker"
+  log "monitor: no live daemon for $MONITOR_SID, starting one (serve --manager)"
+  setsid nice -n "$NICE" evener serve --addr 127.0.0.1:0 \
+    --resume "$MONITOR_SID" --manager --daemon-idle-timeout 1h0m0s \
+    </dev/null >>"$LOGS/monitor.log" 2>&1 &
 }
 
 warn_no_provider_env() {
@@ -208,6 +239,7 @@ settle_finished_jobs() {
 beat() {
   start_due_jobs
   settle_finished_jobs
+  ensure_monitor
 }
 
 log "gate starting (state=$STATE queue=$QUEUE interval=${INTERVAL}s task=$TASK_NAME workdir=$WORKDIR)"
