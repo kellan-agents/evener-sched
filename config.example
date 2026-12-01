@@ -29,5 +29,14 @@
 # keepawake legacy-session cutoff ISO time (empty = source disabled).
 # LEGACY_CUTOFF=2026-01-01T00:00:00Z
 
+# Standing failed-session monitor revival (see gate/gate.sh ensure_monitor).
+# Session id to revive on every gate tick while no daemon serves it
+# (unset = hook disabled).
+# EVENER_SCHED_MONITOR_SID=your-session-id
+# Project working directory of that session: `evener serve --resume` resolves
+# the project bucket from the process cwd, so this must be the directory
+# whose bucket holds the session (default: $HOME/projects).
+# EVENER_SCHED_MONITOR_DIR="$HOME/projects"
+
 # nice level for spawned work (default: 10).
 # NICE=10

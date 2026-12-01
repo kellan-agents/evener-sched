@@ -59,6 +59,13 @@ MODE="${1:-}"
 # the sprite config (EVENER_SCHED_MONITOR_SID) to enable the revive hook.
 MONITOR_SID="${EVENER_SCHED_MONITOR_SID:-${MONITOR_SID:-}}"
 MONITOR_COOLDOWN="${EVENER_SCHED_MONITOR_COOLDOWN:-120}"
+# The monitor session's project working directory. `evener serve --resume`
+# resolves the project bucket from the process cwd, so the revival must run
+# from the directory whose bucket holds the session — launching from the
+# gate's own cwd fails with "read session meta ...: no such file or
+# directory" and the monitor stays dead (found 2026-12-01: 59 failed
+# revival attempts across two cold boots).
+MONITOR_DIR="${EVENER_SCHED_MONITOR_DIR:-${MONITOR_DIR:-$HOME/projects}}"
 
 mkdir -p "$QUEUE" "$RUNDATA" "$LOGS"
 touch "$LOG"
@@ -111,10 +118,11 @@ ensure_monitor() {
     [ "$(( now - last ))" -lt "$MONITOR_COOLDOWN" ] && return 0
   fi
   echo "$now" >"$marker"
-  log "monitor: no live daemon for $MONITOR_SID, starting one (serve --manager)"
-  setsid nice -n "$NICE" evener serve --addr 127.0.0.1:0 \
+  log "monitor: no live daemon for $MONITOR_SID, starting one from $MONITOR_DIR (serve --manager)"
+  # Run from the session's project dir so serve resolves the right bucket.
+  ( cd "$MONITOR_DIR" && exec setsid nice -n "$NICE" evener serve --addr 127.0.0.1:0 \
     --resume "$MONITOR_SID" --manager --daemon-idle-timeout 1h0m0s \
-    </dev/null >>"$LOGS/monitor.log" 2>&1 &
+    </dev/null >>"$LOGS/monitor.log" 2>&1 ) &
 }
 
 warn_no_provider_env() {
@@ -253,4 +261,8 @@ while true; do
   if (( GAP > 30 )); then
     log "gate resumed after ${GAP}s gap (sprite pause or stall); due jobs pending: $(due_count)"
   fi
+  # Advance the gap baseline every cycle, or GAP grows forever and the
+  # "resumed" line fires on every tick with a meaningless value (found
+  # 2026-12-01: gate.log spamming "resumed after 30000s gap" every 10s).
+  PREV=$NOW
 done
