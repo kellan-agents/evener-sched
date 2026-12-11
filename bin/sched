@@ -45,6 +45,9 @@ gh_sync() {
   [ -d "$GH_CLONE/.git" ] || { echo "sched: no clone at $GH_CLONE; clone the sprite-sched repo first" >&2; return 1; }
   ( cd "$GH_CLONE" \
     && git pull --rebase --quiet \
+    && jq -e 'type == "object" and (.jobs | type == "array")' due.json >/dev/null \
+       || { echo "sched: due.json in $GH_CLONE is empty/invalid (restore it from git history before adding jobs); refusing to sync" >&2; \
+            rm -f due.json.tmp; exit 1; } \
     && if [ "$op" = add ]; then
          jq --arg id "$id" --argjson e "$due_epoch" --arg iso "$due_iso" \
             '.jobs += [{"id":$id,"due_epoch":$e,"due_iso":$iso,"fired":false}]' due.json > due.json.tmp
